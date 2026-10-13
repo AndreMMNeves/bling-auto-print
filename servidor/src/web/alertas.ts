@@ -6,7 +6,7 @@ import { escopoFila, exigirLogin, exigirSupervisor, type UsuarioSessao } from ".
 import { pagina } from "./layout.ts";
 
 const TITULO: Record<AlertaView["tipo"], string> = {
-  repetido: "Pedido repetido", cancelado: "Cancelado após impressão", falha_impressao: "Falha de impressão",
+  repetido: "Pedido repetido", alterado: "Pedido alterado após impressão", cancelado: "Cancelado após impressão", falha_impressao: "Falha de impressão",
   retomada: "Retomada", bling_desconectado: "Bling desconectado",
 };
 

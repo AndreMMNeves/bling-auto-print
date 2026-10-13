@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { executarCiclo, cicloMonitorado, type DepsMonitor } from "../src/monitor/monitor.ts";
-import { ErroBlingDesconectado, type ResumoPedido } from "../src/bling/cliente.ts";
-import { AGORA, bancoDeTeste, dadosFolhaExemplo, todas } from "./ajudantes.ts";
+import { ErroBlingDesconectado, type PedidoBling, type ResumoPedido } from "../src/bling/cliente.ts";
+import { AGORA, bancoDeTeste, dadosFolhaExemplo, pedidoBlingDe, todas } from "./ajudantes.ts";
 
 const ATENDIDO = 9, CANCELADO = 12, ABERTO = 6;
 const resumo = (numero: string, situacaoId: number): ResumoPedido => ({ id: Number(numero) + 1000, numero, numeroLoja: null, situacaoId });
@@ -21,6 +21,9 @@ async function cenario() {
   let agora = AGORA;
   const consultas: Array<{ desde: Date; ate: Date }> = [];
   const paginasPedidas: number[] = [];
+  // Pedido como está hoje no Bling; sem alteração, igual à folha que o montarFolha gera.
+  const alterados = new Map<number, (p: PedidoBling) => void>();
+  const pedidosLidos: number[] = [];
   const deps: DepsMonitor = {
     repo: base.repo,
     bling: {
@@ -33,6 +36,12 @@ async function cenario() {
         paginasPedidas.push(pagina);
         return [...antigos, ...lista].filter((p) => p.situacaoId === situacaoId).slice((pagina - 1) * 100, pagina * 100);
       },
+      obterPedido: async (idBling) => {
+        pedidosLidos.push(idBling);
+        const p = pedidoBlingDe(dadosFolhaExemplo(1, String(idBling - 1000)));
+        alterados.get(idBling)?.(p);
+        return p;
+      },
     },
     montarFolha: async (idBling) => dadosFolhaExemplo(1, String(idBling - 1000)),
     filialId: base.filialId,
@@ -40,7 +49,8 @@ async function cenario() {
     agora: () => agora,
   };
   return {
-    ...base, deps, consultas, paginasPedidas, fila, vendedoresConsultados,
+    ...base, deps, consultas, paginasPedidas, fila, vendedoresConsultados, pedidosLidos,
+    alterarNoBling: (numero: string, f: (p: PedidoBling) => void) => { alterados.set(Number(numero) + 1000, f); },
     definirLista: (l: ResumoPedido[]) => { lista = l; },
     definirAntigos: (l: ResumoPedido[]) => { antigos = l; },
     avancar: (ms: number) => { agora = new Date(agora.getTime() + ms); },
@@ -109,6 +119,80 @@ test("pedido que sai e volta para Atendido gera alerta e não imprime", async ()
   assert.equal((await c.impressoes()).length, 1);
   assert.deepEqual((await c.alertas()).map((a) => a.tipo), ["repetido"]);
   assert.match((await c.alertas())[0].mensagem, /Pedido 10 voltou para Atendido\. Já foi impresso em 08\/10\/2026 14:32/);
+});
+
+test("pedido impresso e alterado no Bling sem sair de Atendido gera um alerta só", async () => {
+  const c = await cenario();
+  await executarCiclo(c.deps);
+  c.definirLista([resumo("10", ATENDIDO)]);
+  await executarCiclo(c.deps);
+  await executarCiclo(c.deps); // sem mudança: nada
+  assert.equal((await c.alertas()).length, 0);
+
+  c.alterarNoBling("10", (p) => { p.itens[0].quantidade = 2; p.total = 220; });
+  const r = await executarCiclo(c.deps);
+  await executarCiclo(c.deps); // continua na janela: não repete o alerta
+  assert.equal(r.tipo === "ciclo" && r.alertas, 1);
+  assert.equal((await c.impressoes()).length, 1); // não imprime sozinho
+  assert.deepEqual((await c.alertas()).map((a) => a.tipo), ["alterado"]);
+  assert.equal((await c.alertas())[0].mensagem,
+    "Pedido 10 foi alterado no Bling depois de impresso (impresso em 08/10/2026 14:32): quantidade de SKU-001 de 1 para 2; total de R$ 120,00 para R$ 220,00. A folha da separação está desatualizada. Reimprimir?");
+
+  // Outra alteração depois: novo alerta.
+  c.alterarNoBling("10", (p) => { p.itens[0].quantidade = 3; p.total = 320; });
+  await executarCiclo(c.deps);
+  assert.deepEqual((await c.alertas()).map((a) => a.tipo), ["alterado", "alterado"]);
+});
+
+test("depois de reimprimir com os dados novos, não acusa mais alteração", async () => {
+  const c = await cenario();
+  await executarCiclo(c.deps);
+  c.definirLista([resumo("10", ATENDIDO)]);
+  await executarCiclo(c.deps);
+  c.alterarNoBling("10", (p) => { p.observacoes = "Trocar a caixa"; });
+  const pedido = (await c.repo.buscarPedido(c.filialId, "10"))!;
+  const dados = dadosFolhaExemplo(1, "10");
+  dados.pedido.observacoes = "Trocar a caixa";
+  await c.repo.criarImpressao({ pedidoId: pedido.id, impressoraId: c.fila.impressoraId, via: 2, dados, motivo: "Pedido alterado", usuarioId: null, agora: AGORA });
+  await executarCiclo(c.deps);
+  assert.equal((await c.alertas()).length, 0);
+});
+
+test("pedido que volta para Atendido com alterações diz o que mudou", async () => {
+  const c = await cenario();
+  await executarCiclo(c.deps);
+  c.definirLista([resumo("10", ATENDIDO)]);
+  await executarCiclo(c.deps);
+  c.definirLista([resumo("10", ABERTO)]);
+  await executarCiclo(c.deps);
+  c.alterarNoBling("10", (p) => { p.itens[0].valor = 80; p.total = 100; });
+  c.definirLista([resumo("10", ATENDIDO)]);
+  await executarCiclo(c.deps);
+  await executarCiclo(c.deps); // não vira um segundo alerta de "alterado"
+  assert.deepEqual((await c.alertas()).map((a) => a.tipo), ["repetido"]);
+  assert.equal((await c.alertas())[0].mensagem, "Pedido 10 voltou para Atendido com alterações: preço de SKU-001 de R$ 100,00 para R$ 80,00; total de R$ 120,00 para R$ 100,00. Já foi impresso em 08/10/2026 14:32. Reimprimir?");
+});
+
+test("pedido anterior ao sistema (sem folha) não é comparado", async () => {
+  const c = await cenario();
+  c.definirLista([resumo("10", ATENDIDO)]);
+  await executarCiclo(c.deps); // primeira ativação: registra sem imprimir
+  c.alterarNoBling("10", (p) => { p.total = 1; });
+  await executarCiclo(c.deps);
+  assert.deepEqual(c.pedidosLidos, []);
+  assert.equal((await c.alertas()).length, 0);
+});
+
+test("erro ao ler o pedido para comparar não trava o ciclo", async () => {
+  const c = await cenario();
+  await executarCiclo(c.deps);
+  c.definirLista([resumo("10", ATENDIDO)]);
+  await executarCiclo(c.deps);
+  c.deps.bling.obterPedido = async () => { throw new Error("Bling 500"); };
+  c.definirLista([resumo("10", ATENDIDO), resumo("11", ATENDIDO)]);
+  c.avancar(30_000);
+  const r = await executarCiclo(c.deps);
+  assert.deepEqual(r, { tipo: "ciclo", novos: 1, alertas: 0 });
 });
 
 test("pedido cancelado depois de impresso gera alerta", async () => {
@@ -193,13 +277,13 @@ test("cicloMonitorado registra erro do Bling e cria alerta de desconexão uma ve
   const c = await cenario();
   const log = { info: () => {}, error: () => {} };
   const falha = async (): Promise<ResumoPedido[]> => { throw new ErroBlingDesconectado("revogado"); };
-  c.deps.bling = { listarPedidosAlterados: falha, paginaPorSituacao: falha };
+  c.deps.bling = { ...c.deps.bling, listarPedidosAlterados: falha, paginaPorSituacao: falha };
   await cicloMonitorado(c.deps, log);
   await cicloMonitorado(c.deps, log);
   assert.equal(await c.repo.obterEstado("bling:erro_desde"), AGORA.toISOString());
   assert.equal(await c.repo.obterEstado("bling:erro_msg"), "revogado");
   assert.deepEqual((await c.alertas()).map((a) => a.tipo), ["bling_desconectado"]);
-  c.deps.bling = { listarPedidosAlterados: async () => [], paginaPorSituacao: async () => [] };
+  c.deps.bling = { ...c.deps.bling, listarPedidosAlterados: async () => [], paginaPorSituacao: async () => [] };
   await cicloMonitorado(c.deps, log);
   assert.equal(await c.repo.obterEstado("bling:erro_desde"), null);
   assert.equal(await c.repo.obterEstado("bling:ultima_consulta"), AGORA.toISOString());

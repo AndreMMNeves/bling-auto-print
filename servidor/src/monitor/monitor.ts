@@ -1,5 +1,7 @@
 import type { PedidoRow, Repositorio } from "../banco/repositorio.ts";
-import { ErroBlingDesconectado, type ResumoPedido } from "../bling/cliente.ts";
+import { ErroBlingDesconectado, type PedidoBling, type ResumoPedido } from "../bling/cliente.ts";
+import type { DadosFolha } from "../../../compartilhado/tipos.ts";
+import { conteudoDaFolha, conteudoDoPedido, diferencas } from "./conteudo.ts";
 import type { MontarFolha } from "../bling/montar-folha.ts";
 import { formatarDataHora } from "../../../compartilhado/tempo.ts";
 
@@ -8,6 +10,7 @@ export type DepsMonitor = {
   bling: {
     listarPedidosAlterados(desde: Date, ate: Date, idVendedor?: number): Promise<ResumoPedido[]>;
     paginaPorSituacao(situacaoId: number, pagina: number): Promise<ResumoPedido[]>;
+    obterPedido(id: number): Promise<PedidoBling>;
   };
   montarFolha: MontarFolha;
   filialId: number;
@@ -88,11 +91,24 @@ export async function executarCiclo(d: DepsMonitor): Promise<ResultadoCiclo> {
       continue;
     }
 
-    if (existente.situacao === r.situacaoId) continue;
+    if (existente.situacao === r.situacaoId) {
+      // Continua Atendido, mas o consultor pode ter mudado itens ou preços depois da impressão.
+      if (r.situacaoId !== d.situacaoAtendido) continue;
+      const mudancas = await alteracoesNaoAvisadas(d, existente, r.id);
+      if (!mudancas) continue;
+      await d.repo.criarAlerta({
+        tipo: "alterado", pedidoId: existente.id, agora,
+        mensagem: `Pedido ${existente.numero} foi alterado no Bling depois de impresso (impresso em ${formatarDataHora(mudancas.impressoEm)}): ` +
+          `${mudancas.lista.join("; ")}. A folha da separação está desatualizada. Reimprimir?`,
+      });
+      alertas++;
+      continue;
+    }
     await d.repo.atualizarSituacao(existente.id, r.situacaoId);
 
     if (r.situacaoId === d.situacaoAtendido) {
-      await d.repo.criarAlerta({ tipo: "repetido", pedidoId: existente.id, mensagem: await mensagemRepetido(d.repo, existente), agora });
+      const mudancas = await alteracoesNaoAvisadas(d, existente, r.id);
+      await d.repo.criarAlerta({ tipo: "repetido", pedidoId: existente.id, mensagem: await mensagemRepetido(d.repo, existente, mudancas?.lista ?? []), agora });
       alertas++;
     } else if (r.situacaoId === d.situacaoCancelado && (await d.repo.ultimaImpressao(existente.id))) {
       await d.repo.criarAlerta({
@@ -157,10 +173,35 @@ async function primeiraAtivacao(d: DepsMonitor, chaveCursor: string): Promise<Re
   }
 }
 
-async function mensagemRepetido(repo: Repositorio, p: PedidoRow): Promise<string> {
+// Compara a última folha do pedido com o pedido atual no Bling. Devolve o que mudou, ou null se
+// nada mudou, se o pedido nunca foi impresso pelo sistema ou se essa mesma versão já foi avisada.
+// Erro ao ler o pedido não trava o ciclo (a comparação é refeita na próxima consulta).
+async function alteracoesNaoAvisadas(d: DepsMonitor, p: PedidoRow, idBling: number): Promise<{ lista: string[]; impressoEm: string } | null> {
+  const ult = await d.repo.ultimaImpressao(p.id);
+  if (!ult) return null;
+  let atual: ReturnType<typeof conteudoDoPedido>;
+  try {
+    atual = conteudoDoPedido(await d.bling.obterPedido(idBling));
+  } catch (e) {
+    if (e instanceof ErroBlingDesconectado) throw e;
+    console.error(`[monitor] pedido ${p.numero}: não deu para comparar com o Bling (${e instanceof Error ? e.message : String(e)})`);
+    return null;
+  }
+  const impresso = conteudoDaFolha(JSON.parse(ult.dados_json) as DadosFolha);
+  if (!impresso) return null;
+  const lista = diferencas(impresso, atual);
+  if (!lista.length) return null;
+  const chave = `monitor:alterado:${p.id}`;
+  const versao = JSON.stringify(atual);
+  if ((await d.repo.obterEstado(chave)) === versao) return null;
+  await d.repo.definirEstado(chave, versao);
+  return { lista, impressoEm: ult.criado_em };
+}
+
+async function mensagemRepetido(repo: Repositorio, p: PedidoRow, mudancas: string[]): Promise<string> {
   const ult = await repo.ultimaImpressao(p.id);
   return ult
-    ? `Pedido ${p.numero} voltou para Atendido. Já foi impresso em ${formatarDataHora(ult.criado_em)}. Reimprimir?`
+    ? `Pedido ${p.numero} voltou para Atendido${mudancas.length ? ` com alterações: ${mudancas.join("; ")}` : ""}. Já foi impresso em ${formatarDataHora(ult.criado_em)}. Reimprimir?`
     : `Pedido ${p.numero} voltou para Atendido. Ele é anterior ao sistema e não foi impresso por ele.`;
 }
 

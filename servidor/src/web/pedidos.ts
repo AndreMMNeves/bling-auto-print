@@ -87,7 +87,7 @@ ${numero ? `<p class="erro">Pedido ${escaparHtml(numero)} não encontrado no sis
         const msg = e instanceof Error ? e.message : String(e);
         return reply.code(502).type("text/html").send(await telaPedido(d, pedidoId, req.usuario!, `Não foi possível buscar o pedido no Bling: ${msg}`));
       }
-      await d.repo.resolverAlertasDoTipo("repetido", req.usuario!.id, d.agora(), pedidoId);
+      for (const tipo of ["repetido", "alterado"] as const) await d.repo.resolverAlertasDoTipo(tipo, req.usuario!.id, d.agora(), pedidoId);
       return reply.redirect(`/pedidos/${pedidoId}`);
     });
 }

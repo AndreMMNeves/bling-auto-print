@@ -6,7 +6,7 @@ import { recuperarTravadas } from "./fila/fila.ts";
 import { cicloMonitorado } from "./monitor/monitor.ts";
 import { processarFilaPlanilha, type EnviarLinhas } from "./planilha/planilha.ts";
 
-type BlingTarefas = Pick<ClienteBling, "listarPedidosAlterados" | "paginaPorSituacao" | "estaConectado">;
+type BlingTarefas = Pick<ClienteBling, "listarPedidosAlterados" | "paginaPorSituacao" | "obterPedido" | "estaConectado">;
 
 // Tudo o que precisa rodar de tempos em tempos. No PC local roda num laço;
 // na Vercel é disparado pelo agente via POST /api/agente/ciclo.

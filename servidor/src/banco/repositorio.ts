@@ -6,7 +6,7 @@ import type { Banco, Param } from "./banco.ts";
 export type Situacao = number;
 // "salvo": impressão automática desligada no painel; o PDF ficou só no PC.
 export type StatusImpressao = "fila" | "imprimindo" | "impresso" | "salvo" | "erro";
-export type TipoAlerta = "repetido" | "cancelado" | "falha_impressao" | "retomada" | "bling_desconectado";
+export type TipoAlerta = "repetido" | "alterado" | "cancelado" | "falha_impressao" | "retomada" | "bling_desconectado";
 
 export type PedidoRow = {
   id: number; filial_id: number; numero: string; id_bling: number; situacao: Situacao;

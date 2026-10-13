@@ -70,7 +70,7 @@ CREATE INDEX IF NOT EXISTS impressoes_fila ON impressoes (impressora_id, status,
 CREATE INDEX IF NOT EXISTS impressoes_criado ON impressoes (criado_em);
 CREATE TABLE IF NOT EXISTS alertas (
   id SERIAL PRIMARY KEY,
-  tipo TEXT NOT NULL CHECK (tipo IN ('repetido', 'cancelado', 'falha_impressao', 'retomada', 'bling_desconectado')),
+  tipo TEXT NOT NULL CHECK (tipo IN ('repetido', 'alterado', 'cancelado', 'falha_impressao', 'retomada', 'bling_desconectado')),
   pedido_id INTEGER REFERENCES pedidos(id),
   mensagem TEXT NOT NULL,
   criado_em TEXT NOT NULL,
@@ -80,6 +80,14 @@ CREATE TABLE IF NOT EXISTS alertas (
 ALTER TABLE agentes ADD COLUMN IF NOT EXISTS usuario_id INTEGER UNIQUE REFERENCES usuarios(id) ON DELETE CASCADE;
 ALTER TABLE agentes ADD COLUMN IF NOT EXISTS impressora_local TEXT;
 ALTER TABLE impressoras ADD COLUMN IF NOT EXISTS ligada INTEGER NOT NULL DEFAULT 0;
+@@
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'alertas_tipo_check' AND pg_get_constraintdef(oid) LIKE '%alterado%') THEN
+    ALTER TABLE alertas DROP CONSTRAINT IF EXISTS alertas_tipo_check;
+    ALTER TABLE alertas ADD CONSTRAINT alertas_tipo_check CHECK (tipo IN ('repetido', 'alterado', 'cancelado', 'falha_impressao', 'retomada', 'bling_desconectado'));
+  END IF;
+END $$
+@@
 @@
 DO $$ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'usuarios_papel_check' AND pg_get_constraintdef(oid) LIKE '%expedicao%') THEN

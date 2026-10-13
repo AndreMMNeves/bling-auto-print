@@ -3,6 +3,7 @@ import { abrirBanco } from "../src/banco/banco.ts";
 import { Repositorio } from "../src/banco/repositorio.ts";
 import type { DadosFolha } from "../../compartilhado/tipos.ts";
 import type { Config } from "../src/config.ts";
+import type { PedidoBling } from "../src/bling/cliente.ts";
 import { criarApp, type DepsApp } from "../src/app.ts";
 import { hashSenha } from "../src/web/auth.ts";
 
@@ -65,6 +66,22 @@ export function dadosFolhaExemplo(qtdItens = 2, numero = "12345"): DadosFolha {
     },
     parcelas: [{ dias: 0, vencimento: "2026-10-08", forma: "PIX - ITAÚ", valor: totalProdutos + 20, observacao: null }],
     itens,
+  };
+}
+
+// O pedido do Bling que gerou esta folha (para simular alterações depois da impressão).
+export function pedidoBlingDe(d: DadosFolha): PedidoBling {
+  const t = d.totais!;
+  return {
+    id: d.pedido.idBling, numero: d.pedido.numero, numeroLoja: d.pedido.numeroLoja, data: d.pedido.data, dataPrevista: d.pedido.dataPrevista ?? null,
+    contato: { id: null, nome: d.cliente.nome, numeroDocumento: d.cliente.documento }, vendedorId: null,
+    itens: d.itens.map((i) => ({
+      codigo: i.sku, descricao: i.descricao, descricaoDetalhada: null, unidade: i.unidade,
+      quantidade: i.quantidade, valor: i.precoLista ?? 0, descontoPct: i.descontoPct ?? 0, produtoId: null,
+    })),
+    totalProdutos: t.totalProdutos, total: t.total, outrasDespesas: t.outrasDespesas,
+    desconto: { valor: t.descontoPedido, unidade: null }, parcelas: [], frete: t.frete, fretePorConta: null,
+    transportadorNome: d.transportador?.nome ?? null, etiqueta: null, transporte: d.transporte, observacoes: d.pedido.observacoes,
   };
 }
 
