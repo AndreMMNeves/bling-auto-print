@@ -1,4 +1,4 @@
-# Onix HOF - Auto Impressão Bling
+# Auto Impressão Bling
 
 Extensão de navegador (Chrome / Edge) que imprime automaticamente o
 pedido de venda do Bling assim que ele é movido para **Atendido**.
